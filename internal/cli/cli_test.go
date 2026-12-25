@@ -186,10 +186,14 @@ func TestDatabaseFlagSelectsSQLiteBackend(t *testing.T) {
 }
 
 func TestReleaseMetadata(t *testing.T) {
-	const release = "0.8.0"
-	version := strings.TrimSpace(readRepoFile(t, "VERSION"))
-	if version != release {
-		t.Fatalf("expected VERSION to be %s, got %q", release, version)
+	// VERSION is the single source of truth. Keeping a second hard-coded
+	// release string here caused CI to fail whenever VERSION was bumped.
+	release := strings.TrimSpace(readRepoFile(t, "VERSION"))
+	if release == "" {
+		t.Fatal("VERSION must not be empty")
+	}
+	if strings.ContainsAny(release, "\r\n/\\") {
+		t.Fatalf("VERSION contains invalid characters: %q", release)
 	}
 	amd64Package := "xui-factor_v" + release + "_linux_amd64.tar.gz"
 	arm64Package := "xui-factor_v" + release + "_linux_arm64.tar.gz"
