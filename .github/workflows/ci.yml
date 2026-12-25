@@ -1,0 +1,44 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  ci:
+    name: Build and Test
+    runs-on: ubuntu-latest
+
+    env:
+      TEST_POSTGRES_DSN: postgres://xui:secret@127.0.0.1:5432/xui_factor_test?sslmode=disable
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Start PostgreSQL
+        run: |
+          set -euo pipefail
+          sudo systemctl start postgresql
+          sudo -u postgres psql -c "CREATE USER xui WITH PASSWORD 'secret' CREATEDB;"
+          sudo -u postgres createdb -O xui xui_factor_test
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Format
+        run: make fmt
+
+      - name: Verify formatted tree
+        run: git diff --exit-code -- cmd internal
+
+      - name: Test
+        run: make test
+
+      - name: Build
+        run: make build
