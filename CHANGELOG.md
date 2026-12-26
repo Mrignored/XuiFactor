@@ -2,7 +2,7 @@
 
 All notable changes to XuiFactor are documented in this file.
 
-## v0.8.0 - Compatibility policy release candidate
+## v0.8.0 - Stable
 
 ### Added
 
