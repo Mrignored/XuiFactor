@@ -2,6 +2,16 @@
 
 All notable changes to XuiFactor are documented in this file.
 
+## v0.8.1 - Stable
+
+### Fixed
+
+- Ticks no longer read the whole audit history of a rule to record a one-time event. With `multi_inbound_policy=legacy_owner` this ran for every multi-inbound client on every tick, held the database write lock and locked out the panel (`database is locked`, high CPU). The new `idx_xui_factor_events_once` index is created automatically.
+
+### Changed
+
+- `traffic_applied` writes one row per client, rule and inbound per hour instead of one per tick. The row message carries `ticks=N`, and application counts add up those ticks.
+
 ## v0.8.0 - Stable
 
 ### Added

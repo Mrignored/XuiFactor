@@ -27,7 +27,15 @@ type Runner struct {
 	beforeCounterUpdate func(context.Context, *store.Tx, store.ActiveRuleClient, store.ClientTraffic) error
 	lastTickError       string
 	lastShimError       string
+
+	// Audit rows that collect applied traffic during the current window.
+	applyWindow int64
+	applyRows   map[store.TrafficApply]int64
 }
+
+// applyEventWindow is how long one client keeps adding to the same
+// traffic_applied row.
+const applyEventWindow = int64(time.Hour / time.Second)
 
 var ErrManagedPanel = errors.New("this panel is managed by a 3x-ui master: run XuiFactor on the master, or set factor_on_managed_node when the master does not factor these clients")
 
@@ -794,13 +802,26 @@ func (r *Runner) tickClient(
 			ownerRuleID = applyRule.Rule.ID
 			ownerInboundID = applyRule.Client.InboundID
 		}
-		message := fmt.Sprintf("traffic id %d inbound %d email %s extra_up=%d extra_down=%d", current.ID, ownerInboundID, current.Email, appliedUp, appliedDown)
-		if err := tx.AddEvent(ctx, &ownerRuleID, store.EventTrafficApply, message, now); err != nil {
+		apply := store.TrafficApply{RuleID: ownerRuleID, TrafficID: current.ID, InboundID: ownerInboundID, Email: current.Email}
+		if err := r.recordApply(ctx, tx, apply, appliedUp, appliedDown, now); err != nil {
 			return targetResult{}, err
 		}
 		return targetResult{Active: true, Applied: 1, Missing: missingCount}, nil
 	}
 	return targetResult{Active: hasApplyRule, Baselined: baselined, Missing: missingCount}, nil
+}
+
+func (r *Runner) recordApply(ctx context.Context, tx *store.Tx, apply store.TrafficApply, up, down, now int64) error {
+	if window := now / applyEventWindow; r.applyRows == nil || window != r.applyWindow {
+		r.applyWindow = window
+		r.applyRows = make(map[store.TrafficApply]int64)
+	}
+	id, err := tx.RecordTrafficApply(ctx, r.applyRows[apply], apply, up, down, now)
+	if err != nil {
+		return err
+	}
+	r.applyRows[apply] = id
+	return nil
 }
 
 func computeHostExtra(rawUp, rawDown, remUp, remDown, factorPPM int64) (int64, int64, hostRem, error) {

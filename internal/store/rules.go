@@ -211,9 +211,9 @@ func (tx *Tx) AddEventOnce(ctx context.Context, ruleID int64, eventType, message
 	err := tx.QueryRowContext(ctx, `
 		SELECT 1
 		FROM xui_factor_events
-		WHERE rule_id = ? AND event_type = ? AND message = ?
+		WHERE rule_id = ? AND event_type = ? AND substr(message, 1, 200) = substr(?, 1, 200) AND message = ?
 		LIMIT 1
-	`, ruleID, eventType, message).Scan(&exists)
+	`, ruleID, eventType, message, message).Scan(&exists)
 	if err == nil {
 		return false, nil
 	}
@@ -224,6 +224,88 @@ func (tx *Tx) AddEventOnce(ctx context.Context, ruleID int64, eventType, message
 		return false, err
 	}
 	return true, nil
+}
+
+// TrafficApply identifies the audit row that collects the extra bytes of one
+// client under one rule.
+type TrafficApply struct {
+	RuleID    int64
+	TrafficID int64
+	InboundID int64
+	Email     string
+}
+
+func (a TrafficApply) prefix() string {
+	return fmt.Sprintf("traffic id %d inbound %d email %s extra_up=", a.TrafficID, a.InboundID, a.Email)
+}
+
+func (a TrafficApply) message(up, down, ticks int64) string {
+	return fmt.Sprintf("%s%d extra_down=%d ticks=%d", a.prefix(), up, down, ticks)
+}
+
+// RecordTrafficApply adds the extra bytes of one tick to the audit row eventID,
+// or inserts a new row when that row is gone or belongs to something else (for
+// example after cleanup or a rolled back tick). It returns the row written, so
+// the caller can keep adding to it instead of writing a row on every tick.
+func (tx *Tx) RecordTrafficApply(ctx context.Context, eventID int64, apply TrafficApply, up, down, now int64) (int64, error) {
+	if eventID > 0 {
+		var message string
+		err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(message, '')
+			FROM xui_factor_events
+			WHERE id = ? AND rule_id = ? AND event_type = ?
+		`, eventID, apply.RuleID, EventTrafficApply).Scan(&message)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
+		if err == nil && strings.HasPrefix(message, apply.prefix()) {
+			total := apply.message(
+				saturatingAdd(eventField(message, "extra_up"), up),
+				saturatingAdd(eventField(message, "extra_down"), down),
+				saturatingAdd(eventTicks(message), 1),
+			)
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE xui_factor_events SET message = ?, created_at = ? WHERE id = ?
+			`, total, now, eventID); err != nil {
+				return 0, err
+			}
+			return eventID, nil
+		}
+	}
+	var id int64
+	err := tx.QueryRowContext(ctx, `
+		INSERT INTO xui_factor_events(rule_id, event_type, message, created_at)
+		VALUES(?, ?, ?, ?)
+		RETURNING id
+	`, apply.RuleID, EventTrafficApply, apply.message(up, down, 1), now).Scan(&id)
+	if err != nil {
+		return 0, wrapDatabaseError("record traffic event", err)
+	}
+	return id, nil
+}
+
+func eventField(message, name string) int64 {
+	fields := strings.Fields(message)
+	// Read from the end: the counters follow the free-form email.
+	for i := len(fields) - 1; i >= 0; i-- {
+		if value, ok := strings.CutPrefix(fields[i], name+"="); ok {
+			n, err := strconv.ParseInt(value, 10, 64)
+			if err != nil || n < 0 {
+				return 0
+			}
+			return n
+		}
+	}
+	return 0
+}
+
+// eventTicks is the number of applications one traffic_applied row stands for.
+// Rows written before aggregation carry no count and stand for one.
+func eventTicks(message string) int64 {
+	if n := eventField(message, "ticks"); n > 0 {
+		return n
+	}
+	return 1
 }
 
 func (s *Store) ListRules(ctx context.Context, includeDisabled bool) ([]Rule, error) {
@@ -404,7 +486,7 @@ func (s *Store) TrafficImpact(ctx context.Context, filter EventFilter) (TrafficI
 	}
 	var impact TrafficImpact
 	for _, event := range events {
-		impact.Applications++
+		impact.Applications += int(eventTicks(event.Message))
 		if impact.LastAppliedAt == nil || event.CreatedAt > *impact.LastAppliedAt {
 			createdAt := event.CreatedAt
 			impact.LastAppliedAt = &createdAt

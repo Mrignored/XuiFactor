@@ -123,6 +123,11 @@ var migrationIndexStatements = []string{
 		ON xui_factor_events(event_type, created_at)`,
 	`CREATE INDEX IF NOT EXISTS idx_xui_factor_events_rule_created
 		ON xui_factor_events(rule_id, created_at)`,
+	// AddEventOnce runs inside the write transaction of every tick. Without this
+	// index it reads the whole audit history of a rule for each client. Only a
+	// message prefix is indexed to stay under the PostgreSQL index row limit.
+	`CREATE INDEX IF NOT EXISTS idx_xui_factor_events_once
+		ON xui_factor_events(rule_id, event_type, substr(message, 1, 200))`,
 }
 
 var migrationColumns = map[string][]migrationColumn{
