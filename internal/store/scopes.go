@@ -190,19 +190,35 @@ func (tx *Tx) ActiveScopeForTrafficExcept(ctx context.Context, trafficID, except
 	return scanRule(row)
 }
 
+// ActiveConflictForRule returns an active rule that occupies the same slot as
+// ruleID: a scope of the same inbound covering a shared client, or another
+// single-client rule of the same email and inbound. Rules that merely share a
+// client (scopes of different inbounds or Nodes, a client rule above a scope)
+// are not conflicts: every tick decides which factor applies.
 func (tx *Tx) ActiveConflictForRule(ctx context.Context, ruleID int64) (Rule, int64, error) {
 	row := tx.QueryRowContext(ctx, `
 		SELECT
 			r.id, COALESCE(r.name, ''), COALESCE(r.inbound_id, 0), r.email, r.factor_ppm, r.state,
 			r.created_at, r.updated_at, r.activated_at, r.paused_at, r.disabled_at,
-			rc.traffic_id
-		FROM xui_factor_rule_clients self
-		INNER JOIN xui_factor_rule_clients rc ON rc.traffic_id = self.traffic_id
-		INNER JOIN xui_factor_rules r ON r.id = rc.rule_id
-		WHERE self.rule_id = ? AND r.state = ? AND r.id <> ?
-		ORDER BY rc.traffic_id, r.id
+			COALESCE((SELECT MIN(rc.traffic_id) FROM xui_factor_rule_clients rc
+				INNER JOIN xui_factor_rule_clients mine ON mine.traffic_id = rc.traffic_id AND mine.rule_id = self.id
+				WHERE rc.rule_id = r.id), 0)
+		FROM xui_factor_rules self
+		INNER JOIN xui_factor_rules r ON r.id <> self.id
+		LEFT JOIN xui_factor_scopes ss ON ss.rule_id = self.id
+		LEFT JOIN xui_factor_scopes rs ON rs.rule_id = r.id
+		WHERE self.id = ? AND r.state = ? AND (
+			(ss.rule_id IS NOT NULL AND rs.rule_id IS NOT NULL
+				AND COALESCE(ss.inbound_id, 0) = COALESCE(rs.inbound_id, 0)
+				AND EXISTS (SELECT 1 FROM xui_factor_rule_clients a
+					INNER JOIN xui_factor_rule_clients b ON b.traffic_id = a.traffic_id
+					WHERE a.rule_id = self.id AND b.rule_id = r.id))
+			OR (ss.rule_id IS NULL AND rs.rule_id IS NULL AND r.email = self.email
+				AND (COALESCE(r.inbound_id, 0) = 0 OR COALESCE(self.inbound_id, 0) = 0 OR r.inbound_id = self.inbound_id))
+		)
+		ORDER BY r.id
 		LIMIT 1
-	`, ruleID, StateActive, ruleID)
+	`, ruleID, StateActive)
 
 	var rule Rule
 	var trafficID int64

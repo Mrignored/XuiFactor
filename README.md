@@ -31,8 +31,8 @@ For server operation workflows, see [docs/OPERATIONS.md](docs/OPERATIONS.md).
 Install from a release package:
 
 ```sh
-tar -xzf xui-factor_v0.8.1_linux_amd64.tar.gz
-cd xui-factor_v0.8.1_linux_amd64
+tar -xzf xui-factor_v0.8.2_linux_amd64.tar.gz
+cd xui-factor_v0.8.2_linux_amd64
 sudo ./scripts/install.sh
 ```
 

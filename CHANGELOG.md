@@ -2,6 +2,12 @@
 
 All notable changes to XuiFactor are documented in this file.
 
+## v0.8.2 - Stable
+
+### Fixed
+
+- `resume-all` (and `resume`) no longer treats rules that only share a client as conflicting. Before this, pausing and resuming left every inbound or Node factor but one paused for clients attached to several inbounds.
+
 ## v0.8.1 - Stable
 
 ### Fixed
